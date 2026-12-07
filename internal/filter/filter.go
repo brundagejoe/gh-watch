@@ -43,7 +43,9 @@ func Parse(on string, where []string) (Filter, error) {
 		if t == "" {
 			continue
 		}
-		if !knownType(t) {
+		if kind, outcome, narrowed := strings.Cut(t, ":"); narrowed && (outcome == "" || !knownType(kind)) {
+			return f, fmt.Errorf("--on wants TYPE or TYPE:OUTCOME, got %q", t)
+		} else if !narrowed && !knownType(t) {
 			return f, fmt.Errorf("unknown event type %q (known: %s)", t, strings.Join(record.Types, ", "))
 		}
 		f.On = append(f.On, t)
@@ -111,7 +113,8 @@ func (f Filter) Match(r record.Record) bool {
 	if len(f.On) > 0 {
 		hit := false
 		for _, p := range f.On {
-			if typeMatches(p, r.Type) {
+			kind, outcome, narrowed := strings.Cut(p, ":")
+			if typeMatches(kind, r.Type) && (!narrowed || strings.EqualFold(outcome, r.Outcome)) {
 				hit = true
 				break
 			}

@@ -12,11 +12,13 @@ const (
 	PRReviewSubmitted = "pr.review_submitted"
 	PRComment         = "pr.comment"
 	Check             = "check"
+	// ChecksSettled reports that no check on the head commit is still running.
+	ChecksSettled = "checks.settled"
 )
 
 var Types = []string{
 	PROpened, PRClosed, PRMerged, PRPushed,
-	PRReviewRequested, PRReviewSubmitted, PRComment, Check,
+	PRReviewRequested, PRReviewSubmitted, PRComment, Check, ChecksSettled,
 }
 
 const (

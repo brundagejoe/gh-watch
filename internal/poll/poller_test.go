@@ -238,10 +238,11 @@ func TestSinceReplaysWhatAlreadyHappened(t *testing.T) {
 		s.Statuses["sha1"] = []M{old, recent}
 	})
 	recs := sweep(t, p)
-	if len(recs) != 2 {
-		t.Fatalf("want the recent review and the recent check, got %+v", recs)
+	if len(recs) != 3 {
+		t.Fatalf("want the recent review, the recent check and the settle, got %+v", recs)
 	}
-	if recs[0].Outcome != record.OutcomeApproved || recs[1].Outcome != record.OutcomeWaiting {
+	if recs[0].Outcome != record.OutcomeApproved || recs[1].Type != record.Check ||
+		recs[1].Outcome != record.OutcomeWaiting || recs[2].Type != record.ChecksSettled {
 		t.Fatalf("records should be oldest first: %+v", recs)
 	}
 	if recs := sweep(t, p); len(recs) != 0 {
@@ -274,5 +275,84 @@ func TestFailedSweepLosesNothing(t *testing.T) {
 	}
 	if r := only(t, sweep(t, p)); r.Type != record.PRClosed {
 		t.Fatalf("the close seen during the failed sweep should still be reported: %+v", r)
+	}
+}
+
+func TestSettledIsReportedOncePerQuietSpellWithTheWorstOutcome(t *testing.T) {
+	old := settleDelay
+	settleDelay = -time.Hour
+	t.Cleanup(func() { settleDelay = old })
+
+	srv, p := setup(t, time.Time{})
+	sweep(t, p)
+
+	status := func(name, state, description string, offset time.Duration) M {
+		s := chromatic(state, description)
+		s["context"] = name
+		s["updated_at"] = ghfake.Stamp(offset)
+		return s
+	}
+	types := func(recs []record.Record) string {
+		out := ""
+		for _, r := range recs {
+			out += r.Type + ":" + r.Outcome + " "
+		}
+		return out
+	}
+
+	srv.Edit(func(s *ghfake.Server) { s.Statuses["sha1"] = []M{status("unit", "pending", "running", 2*time.Second)} })
+	if got := types(sweep(t, p)); got != "check:running " {
+		t.Fatalf("nothing settles while a check runs: %s", got)
+	}
+
+	srv.Edit(func(s *ghfake.Server) { s.Statuses["sha1"] = []M{status("unit", "success", "ok", 3*time.Second)} })
+	recs := sweep(t, p)
+	if got := types(recs); got != "check:passed checks.settled:passed " {
+		t.Fatalf("got %s", got)
+	}
+	if last := recs[1]; last.SHA != "sha1" || last.URL != ghfake.PullURL || last.Author != "priya-dev" {
+		t.Fatalf("unexpected settled record: %+v", last)
+	}
+	if got := types(sweep(t, p)); got != "" {
+		t.Fatalf("a quiet spell is reported once: %s", got)
+	}
+
+	srv.Edit(func(s *ghfake.Server) {
+		s.Statuses["sha1"] = []M{
+			status("unit", "success", "ok", 3*time.Second),
+			status("UI Tests", "pending", "2 changes must be accepted as baselines", 4*time.Second),
+		}
+	})
+	if got := types(sweep(t, p)); got != "check:waiting checks.settled:waiting " {
+		t.Fatalf("a check waiting on a person does not hold up settling: %s", got)
+	}
+
+	srv.Edit(func(s *ghfake.Server) {
+		s.Statuses["sha1"] = append(s.Statuses["sha1"], status("lint", "failure", "2 errors", 5*time.Second))
+	})
+	if got := types(sweep(t, p)); got != "check:failed checks.settled:failed " {
+		t.Fatalf("failed outranks waiting: %s", got)
+	}
+}
+
+func TestChecksThatJustFinishedHaveNotSettledYet(t *testing.T) {
+	srv, p := setup(t, time.Time{})
+	sweep(t, p)
+	srv.Edit(func(s *ghfake.Server) { s.Statuses["sha1"] = []M{chromatic("success", "ok")} })
+	if r := only(t, sweep(t, p)); r.Type != record.Check {
+		t.Fatalf("the next workflow may not have registered yet: %+v", r)
+	}
+}
+
+func TestSinceReplaysASettleThatAlreadyHappened(t *testing.T) {
+	srv, p := setup(t, time.Now().Add(-10*time.Minute))
+	srv.Edit(func(s *ghfake.Server) {
+		done := chromatic("success", "ok")
+		done["updated_at"] = ghfake.Stamp(-5 * time.Minute)
+		s.Statuses["sha1"] = []M{done}
+	})
+	recs := sweep(t, p)
+	if len(recs) != 2 || recs[1].Type != record.ChecksSettled || recs[1].Outcome != record.OutcomePassed {
+		t.Fatalf("got %+v", recs)
 	}
 }

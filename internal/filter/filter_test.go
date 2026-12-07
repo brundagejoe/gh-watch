@@ -20,6 +20,8 @@ func TestMatch(t *testing.T) {
 		{"pr.*", nil, true},
 		{"check, pr.review_requested", nil, true},
 		{"check", nil, false},
+		{"check:failed,pr.review_requested", nil, true},
+		{"pr.review_requested:approved", nil, false},
 		{"", []string{"reviewers=me"}, true},
 		{"", []string{"reviewers=Lee-OnCall", "pr=7"}, true},
 		{"", []string{"reviewers=me", "author=me"}, false},
@@ -43,6 +45,8 @@ func TestParseRejectsWhatItDoesNotKnow(t *testing.T) {
 		where []string
 	}{
 		{"pr.exploded", nil},
+		{"pr.exploded:failed", nil},
+		{"check:", nil},
 		{"", []string{"colour=red"}},
 		{"", []string{"author"}},
 		{"", []string{"author="}},

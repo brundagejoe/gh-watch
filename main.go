@@ -47,8 +47,10 @@ USAGE
 FLAGS
   --on TYPES            Event types to print, comma separated. Default: all.
                         pr.opened pr.closed pr.merged pr.pushed
-                        pr.review_requested pr.review_submitted pr.comment check
-                        "pr.*" matches every pr type.
+                        pr.review_requested pr.review_submitted pr.comment
+                        check checks.settled
+                        "pr.*" matches every pr type. TYPE:OUTCOME narrows one
+                        type, as in check:failed.
   --where KEY=VALUE     A record field must equal VALUE. Repeat to require all.
                         On reviewers and mentions it means "contains".
                         "me" stands for your GitHub login. url is required.
@@ -62,6 +64,9 @@ FLAGS
 OUTCOMES
   check                 running, waiting, passed, failed
                         waiting means the check is blocked on a person.
+  checks.settled        Printed when no check has been running for 30s.
+                        failed if any check failed, else waiting if any is
+                        waiting, else passed.
   pr.review_submitted   approved, changes_requested, commented
 
 EXIT CODES
@@ -73,7 +78,7 @@ EXIT CODES
 
 EXAMPLE
   gh watch --where url=https://github.com/OWNER/REPO/pull/123 \
-    --on check --where outcome=waiting --once --timeout 30m
+    --on check:failed,checks.settled --once --timeout 30m
 `
 
 type deps struct {

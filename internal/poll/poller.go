@@ -63,7 +63,12 @@ type Poller struct {
 	seenReviews  map[int64]bool
 	seenComments map[string]bool
 	checks       map[string]string
+	settledID    string
 }
+
+// settleDelay is how long the checks must have been quiet before they count as
+// settled. One workflow often finishes moments before the next one registers.
+var settleDelay = 30 * time.Second
 
 // New returns a poller for target. A non-zero since replays what happened
 // after that time on the first sweep.
@@ -376,8 +381,63 @@ func (p *Poller) sweep(ctx context.Context) ([]record.Record, error) {
 		emit(r)
 	}
 
+	if r, ok := p.settled(checks, cur.sha); ok {
+		r.Repo, r.PR, r.URL, r.Author = base.Repo, base.PR, base.URL, base.Author
+		r.Reviewers, r.Mentions = base.Reviewers, base.Mentions
+		emit(r)
+	}
+
 	p.baselined = true
 	return recs, nil
+}
+
+// settled returns a record once per quiet spell: no check is running and the
+// newest change is at least settleDelay old. Its outcome is the worst among
+// the checks: failed, then waiting, then passed.
+func (p *Poller) settled(checks map[string]checkInfo, sha string) (record.Record, bool) {
+	if len(checks) == 0 {
+		return record.Record{}, false
+	}
+	var newest time.Time
+	outcome := record.OutcomePassed
+	for _, info := range checks {
+		switch info.outcome {
+		case record.OutcomeRunning:
+			return record.Record{}, false
+		case record.OutcomeFailed:
+			outcome = record.OutcomeFailed
+		case record.OutcomeWaiting:
+			if outcome != record.OutcomeFailed {
+				outcome = record.OutcomeWaiting
+			}
+		}
+		if info.at.After(newest) {
+			newest = info.at
+		}
+	}
+	now := p.gh.ServerTime()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if now.Sub(newest) < settleDelay {
+		return record.Record{}, false
+	}
+	id := fmt.Sprintf("checks:%s:settled:%s", short(sha), stamp(newest))
+	if id == p.settledID {
+		return record.Record{}, false
+	}
+	p.settledID = id
+	if !newest.After(p.floor) {
+		return record.Record{}, false
+	}
+	return record.Record{
+		ID:      id,
+		At:      newest,
+		Type:    record.ChecksSettled,
+		Link:    p.target.URL() + "/checks",
+		Outcome: outcome,
+		SHA:     sha,
+	}, true
 }
 
 // readChecks gathers everything reporting on a commit, whichever of GitHub's

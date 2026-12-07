@@ -15,9 +15,9 @@ From a checkout: `make install`.
 ## Use
 
 ```bash
-# Wake when a check needs a person or fails, or give up after 30 minutes
+# Wake on the first failed check, or when every check has finished
 gh watch --where url=https://github.com/OWNER/REPO/pull/123 \
-  --on check --where outcome=waiting --once --timeout 30m
+  --on check:failed,checks.settled --once --timeout 30m
 
 # Everything other people do on the pull request, as it happens
 gh watch --where url=https://github.com/OWNER/REPO/pull/123
@@ -29,7 +29,7 @@ gh watch --where url=https://github.com/OWNER/REPO/pull/123 --since 10m
 | Flag | Meaning |
 |---|---|
 | `--where KEY=VALUE` | A record field must equal VALUE. Repeat to require all. On `reviewers` and `mentions` it means "contains". `me` stands for your GitHub login. `url` is required. |
-| `--on TYPES` | Event types to print, comma separated. `pr.*` matches every pr type. Default: all. |
+| `--on TYPES` | Event types to print, comma separated. `pr.*` matches every pr type. `TYPE:OUTCOME` narrows one type, as in `check:failed`. Default: all. |
 | `--once` | Exit after the first matching event. |
 | `--since WHEN` | Also print what already happened after WHEN. A duration like `5m` or an RFC 3339 time. |
 | `--timeout DURATION` | Give up after this long. |
@@ -48,7 +48,7 @@ Exit codes: `0` matched with `--once`, `124` timed out, `2` bad flags or the pul
 |---|---|
 | `id` | Stable for the event. The same event always gets the same id. |
 | `at` | When it happened, by GitHub's clock. |
-| `type` | `pr.opened` `pr.closed` `pr.merged` `pr.pushed` `pr.review_requested` `pr.review_submitted` `pr.comment` `check` |
+| `type` | `pr.opened` `pr.closed` `pr.merged` `pr.pushed` `pr.review_requested` `pr.review_submitted` `pr.comment` `check` `checks.settled` |
 | `url` | The pull request page. |
 | `link` | The page for this event: the comment, the review, the check run. |
 | `actor` | Who caused it. |
@@ -56,10 +56,12 @@ Exit codes: `0` matched with `--once`, `124` timed out, `2` bad flags or the pul
 | `reviewers` | People currently asked to review. |
 | `mentions` | Logins @-mentioned in a comment or review body. |
 | `name` | The check's name. Empty for other types. |
-| `outcome` | For `check`: `running`, `waiting`, `passed`, `failed`. For `pr.review_submitted`: `approved`, `changes_requested`, `commented`. |
+| `outcome` | For `check`: `running`, `waiting`, `passed`, `failed`. For `checks.settled`: `failed`, `waiting`, `passed`. For `pr.review_submitted`: `approved`, `changes_requested`, `commented`. |
 | `sha` | The head commit the event applies to. |
 
 `waiting` means the check is blocked on a person, not still working. GitHub reports both as pending, so `gh pr checks --watch` cannot tell them apart. Today that covers Chromatic builds whose changes must be accepted and check runs that end `action_required`. New cases go in `humanWaits` in `internal/poll/classify.go`.
+
+`checks.settled` is printed when no check on the head commit has been running for 30 seconds. Its outcome is the worst among them: `failed` if any failed, else `waiting` if any is waiting on a person, else `passed`. The 30 seconds cover the gap between one workflow finishing and the next one registering. It is printed again each time the checks go quiet after a change, such as a re-run. A pull request with no checks never settles.
 
 ## How it reads GitHub
 
