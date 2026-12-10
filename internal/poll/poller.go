@@ -393,7 +393,9 @@ func (p *Poller) sweep(ctx context.Context) ([]record.Record, error) {
 
 // settled returns a record once per quiet spell: no check is running and the
 // newest change is at least settleDelay old. Its outcome is the worst among
-// the checks: failed, then waiting, then passed.
+// the checks: failed, then waiting, then passed. It is stamped when the quiet
+// spell began, settleDelay after the newest change, so a watch resumed just
+// after the last check event still sees it.
 func (p *Poller) settled(checks map[string]checkInfo, sha string) (record.Record, bool) {
 	if len(checks) == 0 {
 		return record.Record{}, false
@@ -427,12 +429,13 @@ func (p *Poller) settled(checks map[string]checkInfo, sha string) (record.Record
 		return record.Record{}, false
 	}
 	p.settledID = id
-	if !newest.After(p.floor) {
+	at := newest.Add(settleDelay)
+	if !at.After(p.floor) {
 		return record.Record{}, false
 	}
 	return record.Record{
 		ID:      id,
-		At:      newest,
+		At:      at,
 		Type:    record.ChecksSettled,
 		Link:    p.target.URL() + "/checks",
 		Outcome: outcome,

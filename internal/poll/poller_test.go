@@ -280,10 +280,10 @@ func TestFailedSweepLosesNothing(t *testing.T) {
 
 func TestSettledIsReportedOncePerQuietSpellWithTheWorstOutcome(t *testing.T) {
 	old := settleDelay
-	settleDelay = -time.Hour
+	settleDelay = 0
 	t.Cleanup(func() { settleDelay = old })
 
-	srv, p := setup(t, time.Time{})
+	srv, p := setup(t, time.Now().Add(-time.Minute))
 	sweep(t, p)
 
 	status := func(name, state, description string, offset time.Duration) M {
@@ -300,12 +300,14 @@ func TestSettledIsReportedOncePerQuietSpellWithTheWorstOutcome(t *testing.T) {
 		return out
 	}
 
-	srv.Edit(func(s *ghfake.Server) { s.Statuses["sha1"] = []M{status("unit", "pending", "running", 2*time.Second)} })
+	srv.Edit(func(s *ghfake.Server) {
+		s.Statuses["sha1"] = []M{status("unit", "pending", "running", -10*time.Second)}
+	})
 	if got := types(sweep(t, p)); got != "check:running " {
 		t.Fatalf("nothing settles while a check runs: %s", got)
 	}
 
-	srv.Edit(func(s *ghfake.Server) { s.Statuses["sha1"] = []M{status("unit", "success", "ok", 3*time.Second)} })
+	srv.Edit(func(s *ghfake.Server) { s.Statuses["sha1"] = []M{status("unit", "success", "ok", -9*time.Second)} })
 	recs := sweep(t, p)
 	if got := types(recs); got != "check:passed checks.settled:passed " {
 		t.Fatalf("got %s", got)
@@ -319,8 +321,8 @@ func TestSettledIsReportedOncePerQuietSpellWithTheWorstOutcome(t *testing.T) {
 
 	srv.Edit(func(s *ghfake.Server) {
 		s.Statuses["sha1"] = []M{
-			status("unit", "success", "ok", 3*time.Second),
-			status("UI Tests", "pending", "2 changes must be accepted as baselines", 4*time.Second),
+			status("unit", "success", "ok", -9*time.Second),
+			status("UI Tests", "pending", "2 changes must be accepted as baselines", -8*time.Second),
 		}
 	})
 	if got := types(sweep(t, p)); got != "check:waiting checks.settled:waiting " {
@@ -328,7 +330,7 @@ func TestSettledIsReportedOncePerQuietSpellWithTheWorstOutcome(t *testing.T) {
 	}
 
 	srv.Edit(func(s *ghfake.Server) {
-		s.Statuses["sha1"] = append(s.Statuses["sha1"], status("lint", "failure", "2 errors", 5*time.Second))
+		s.Statuses["sha1"] = append(s.Statuses["sha1"], status("lint", "failure", "2 errors", -7*time.Second))
 	})
 	if got := types(sweep(t, p)); got != "check:failed checks.settled:failed " {
 		t.Fatalf("failed outranks waiting: %s", got)
@@ -354,5 +356,24 @@ func TestSinceReplaysASettleThatAlreadyHappened(t *testing.T) {
 	recs := sweep(t, p)
 	if len(recs) != 2 || recs[1].Type != record.ChecksSettled || recs[1].Outcome != record.OutcomePassed {
 		t.Fatalf("got %+v", recs)
+	}
+}
+
+func TestResumingJustAfterTheLastCheckStillSeesTheSettle(t *testing.T) {
+	finished := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
+	srv, p := setup(t, finished.Add(time.Second))
+	srv.Edit(func(s *ghfake.Server) {
+		done := chromatic("failure", "1 test failed")
+		done["updated_at"] = finished.UTC().Format(time.RFC3339)
+		s.Statuses["sha1"] = []M{done}
+	})
+	r := only(t, sweep(t, p))
+	if r.Type != record.ChecksSettled || r.Outcome != record.OutcomeFailed || !r.At.Equal(finished.Add(settleDelay)) {
+		t.Fatalf("got %+v", r)
+	}
+
+	resumed := New(github.New(srv.URL, "token"), p.target, r.At.Add(time.Second))
+	if recs := sweep(t, resumed); len(recs) != 0 {
+		t.Fatalf("resuming after the settle replays nothing, got %+v", recs)
 	}
 }
